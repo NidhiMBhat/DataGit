@@ -1,12 +1,13 @@
 # DataGit User Guide & Feature Walkthrough
 
-Welcome to **DataGit** — the version control system for PostgreSQL databases. DataGit brings Git-like versioning, content-addressed snapshots, branching, 3-way merging, schema and row-level diffing, transactional time-travel rollback, and multi-strategy storage benchmarks to relational databases.
+Welcome to **DataGit** — the version control system for PostgreSQL databases. DataGit brings Git-like versioning, content-addressed snapshots, branching, relationally aware 3-way merging, schema and row-level diffing, transactional time-travel rollback, analytics reports, and a read-only natural-language assistant to relational databases. Individual users and organizations can create database workspaces and assign collaborators viewer or editor access.
 
 ---
 
 ## Table of Contents
 
-1. [Quick Start (3-Minute Setup)](#quick-start-3-minute-setup)
+1. [Quick Start](#quick-start)
+- [Accounts, Workspaces & Access](#accounts-workspaces--access)
 2. [Interface Overview (Design System)](#interface-overview-design-system)
 3. [Walkthrough: Exploring DataGit Features](#walkthrough-exploring-datagit-features)
    - [1. Timeline & Commit Lineage](#1-timeline--commit-lineage)
@@ -19,57 +20,100 @@ Welcome to **DataGit** — the version control system for PostgreSQL databases. 
    - [8. Time-Travel & Rollback Station](#8-time-travel--rollback-station)
    - [9. Live Demo: Real-Time PostgreSQL Manipulation & Instant Detection](#9-live-demo-real-time-postgresql-manipulation--instant-detection)
    - [10. Settings, API Keys & Operational Safeguards](#10-settings-api-keys--operational-safeguards)
+   - [11. Reports, Analytics & Ask DataGit](#11-reports-analytics--ask-datagit)
 4. [Backend API Reference](#backend-api-reference)
 5. [Troubleshooting & FAQ](#troubleshooting--faq)
 
 ---
 
-## Quick Start (3-Minute Setup)
+## Quick Start
 
 ### 1. Prerequisites
 - **Python 3.10+** (with virtualenv)
-- **PostgreSQL 14+** running locally (e.g. port `5432` or via socket `/tmp`)
+- **PostgreSQL 14+** running locally or reachable over your network
 - **Node.js 18+** & npm
 
-### 2. Configure Database
-Create a database named `datagit_db` in PostgreSQL:
+### 2. Install dependencies
+From the repository root in PowerShell:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm install --prefix frontend
+```
+
+If `.venv` already exists, skip the first command.
+
+### 3. Configure the control database
+Create a PostgreSQL database for DataGit's account and workspace metadata:
 ```sql
 CREATE DATABASE datagit_db;
 ```
 
 Configure `backend/.env`:
 ```dotenv
-DB_HOST=/tmp
+DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=datagit_db
 DB_USER=postgres
-DB_PASSWORD=password
+DB_PASSWORD=your_password
+DATAGIT_ENCRYPTION_KEY=your-generated-fernet-key
 ```
-*(On macOS, setting `DB_HOST=/tmp` connects directly via local Unix domain socket).*
+Generate a Fernet key with:
 
-### 3. Seed Demo Database
-Populate the database with a rich e-commerce schema, multiple branches, 8 commits, and a 3-way merge:
-```bash
-npm run seed
+```powershell
+.\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
-This populates:
+
+Keep the encryption key safe and stable; DataGit needs it to decrypt saved workspace database credentials. For real projects, configure a separate PostgreSQL database for each workspace. If custom workspace credentials are not configured, DataGit uses the server's `DB_*` settings.
+
+### 4. Optional: seed demo data
+From the repository root:
+
+```powershell
+$env:PYTHONPATH = "backend"
+.\.venv\Scripts\python.exe .\backend\populate_demo_db.py
+```
+
+The demo seeder populates:
 - **Tables**: `categories`, `customers`, `products`, `orders`, `order_items`, `user_sessions`, `telemetry_events`, `coupon_discounts`
 - **Data Types**: `SERIAL`, `VARCHAR`, `TEXT`, `NUMERIC`, `JSONB`, `DATE`, `TIMESTAMPTZ`, `TEXT[]`, `CHECK` constraints, foreign keys
 - **Extended Objects**: Sequences (`order_tracking_seq`), indexes, and summary views (`customer_spending_summary`)
 - **Branches**: `main` (active, HEAD #7), `feature/discounts` (HEAD #4), `feature/analytics` (HEAD #5), `hotfix/pricing-adjustments` (HEAD #8)
 
-### 4. Launch the Application
-Start the backend and frontend development servers:
+### 5. Launch the application
+From the repository root, open two PowerShell terminals:
 
-```bash
-# Terminal 1 - Start FastAPI Backend Server (Port 8000)
-npm run backend
+```powershell
+# Terminal 1 - backend
+Set-Location backend
+..\.venv\Scripts\python.exe -m uvicorn dagit.api.app:app --reload --host 127.0.0.1 --port 8000
+```
 
-# Terminal 2 - Start Vite Dev Server with Hot-Reload (Port 5173)
+```powershell
+# Terminal 2 - frontend
+Set-Location frontend
 npm run dev
 ```
 
-Open your browser at **`http://localhost:5173`** (or **`http://127.0.0.1:8000/`** for the compiled production build).
+Open the frontend URL shown by Vite (usually **`http://localhost:5173`**). FastAPI's interactive docs are at **`http://127.0.0.1:8000/docs`**.
+
+---
+
+## Accounts, Workspaces & Access
+
+The website opens at a sign-in and registration page. Choose **Sign in**, **Individual**, or **Create organization**:
+
+- **Individual account:** creates a personal workspace. You can optionally configure a custom PostgreSQL database during registration.
+- **Organization account:** creates the organization, its first workspace, and an owner/admin account. The owner can create additional projects/workspaces.
+- **Database connection:** DataGit validates the connection before saving it. Workspace credentials are encrypted with `DATAGIT_ENCRYPTION_KEY`; otherwise the server uses its `DB_*` settings. Keep the control database separate from project data when configuring production workspaces.
+- **Sign in and switch projects:** use your email and password. If you belong to multiple workspaces, select the active one from the workspace selector.
+- **Invite collaborators:** an organization owner opens **Manage team**, enters an email and selects **Editor** or **Viewer**, then creates and copies the invite link. Links are single-use and expire after seven days. Share the link directly; email delivery is optional and requires SMTP configuration.
+- **Accept an invite:** open the link. A new collaborator enters their name and creates a password of at least six characters; an existing DataGit user enters their existing password. If a link is expired or already used, ask the owner to generate a new one.
+
+**Roles:** viewers can inspect history, schemas, diffs, reports, and Ask DataGit, but cannot change the database or version history. Editors can perform versioning and database-changing actions. Organization owners can also manage team access; collaborators do not see the team-management controls.
+
+For shareable invitations, set `FRONTEND_URL` to the publicly reachable frontend address before creating links. The default `http://localhost:5173` works only on the inviter's computer.
 
 ---
 
@@ -77,7 +121,8 @@ Open your browser at **`http://localhost:5173`** (or **`http://127.0.0.1:8000/`*
 
 DataGit features an ultra-modern UI inspired by RonDesignLab / Sugar CRM:
 - **Slim Left Icon Rail**: Fast navigation between features with a vertical capsule theme toggle at the bottom.
-- **Top Navigation Bar**: Horizontal pill-segmented navigation (active item shown with a solid pill), live connection indicator (`Online`), active branch badge (`🌿 main`), current HEAD badge (`HEAD #7`), and quick action buttons.
+- **Account & Workspace Header**: Sign-in, registration, project selection, active role display, and owner-only organization team controls.
+- **Top Navigation Bar**: Horizontal pill-segmented navigation (including Reports & Analytics), live connection indicator (`Online`), active branch badge (`🌿 main`), current HEAD badge (`HEAD #7`), and quick action buttons.
 - **Large Floating Canvas Card**: 28px rounded corners, soft drop shadows, and clean card surfaces.
 - **Light & Dark Themes**:
   - **Light Mode**: Crisp white panels (`#ffffff`) over cloud grey canvas (`#edf0f5`).
@@ -130,7 +175,7 @@ Create a new version-controlled commit from the current state of PostgreSQL:
 1. Make any change in PostgreSQL (via `psql` or your database GUI), such as inserting a record or creating a table.
 2. In the **Snapshot** tab:
    - Enter a **Commit Message** (e.g. *"Add VIP loyalty tier to customers"*).
-   - Specify your **Author Name** (defaults to your configured author profile).
+   - Authenticated sessions attribute the commit to the signed-in user; legacy/API-key integrations may supply an author name.
    - Optionally choose a custom parent commit.
 3. Click **Record Snapshot & Create Commit**.
 4. DataGit atomically captures all `public` tables, constraints, rows, indexes, triggers, privileges, views, and sequences into a content-addressed snapshot file.
@@ -181,6 +226,7 @@ Combine independent branches with automated common-ancestor resolution:
 2. **Conflict Detection & Safeguards**:
    - If two branches modify the same row with conflicting column values or violate foreign keys, DataGit refuses the merge with **HTTP 409 Conflict**.
    - The UI presents a detailed conflict breakdown highlighting the colliding table, row keys, and conflicting columns.
+   - The API also supports a read-only preview (`"is_preview": true`) that analyzes the merge without applying changes or creating a commit. The Merge tab's **Execute 3-Way Merge** action performs the actual merge.
 
 ---
 
@@ -256,19 +302,49 @@ The DataGit web UI automatically polls workspace status every 4 seconds and disp
 **Settings Modal (Gear Icon or Avatar)**
 
 Configure authentication and operational protection:
-- **Default Author Profile**: Sets the author name recorded with commits, merges, and rollbacks.
+- **Default Author Profile**: Supplies a display name for legacy/API-key workflows; authenticated actions are attributed to the signed-in user.
 - **Admin Write API Key**: Sent in requests as `X-API-Key` or `Authorization: Bearer <key>` when write protection is active.
 - **Read-Only API Key**: Grants read access while preventing mutations.
 - **Default Allow Dirty**: When unchecked, protects against accidentally overwriting uncommitted working data.
 
 ---
 
+### 11. Reports, Analytics & Ask DataGit
+**Tab: `Reports & Analytics`**
+
+Use the reports dashboard to explore version history without modifying the database:
+
+1. Choose a report mode:
+   - **Activity**: commit volume, contributors, and commit details.
+   - **Data & Schema**: row inserts, updates, deletes, and schema operations, with an optional table filter.
+   - **Merge & Conflicts**: recorded merge successes, conflicts, and rejections.
+2. Select the last 7 days, last 30 days, or a custom date range. Optionally filter by branch; report dates use your local timezone.
+3. Use **Refresh**, **Export CSV**, or **Export PDF** to update or download the report.
+
+**Ask DataGit** is a read-only assistant on the same tab. Ask for exact statistics, relevant commits, or an explanation of changes. It uses commit history and snapshot diffs as evidence, applies the current report scope when possible, and lets you open cited commits in the Diff Inspector. Suggested questions are available in the panel.
+
+Merge outcome tracking starts when its metadata is initialized. Earlier successful merge commits can be reconstructed from history, but older rejected attempts cannot be recovered if they were not recorded at the time.
+
+---
+
 ## Backend API Reference
 
-All versioning features are accessible via HTTP REST endpoints at `/api`:
+Authentication, workspace, versioning, reporting, and assistant endpoints are available under `/api`. Browser sessions use an HTTP-only cookie; API clients may use configured API keys.
 
 | Method | Endpoint | Description |
 |---|---|---|
+| `POST` | `/api/auth/register` | Register an individual or organization account and create its first workspace |
+| `POST` | `/api/auth/login` | Sign in and start a session |
+| `POST` | `/api/auth/logout` | Revoke the current session |
+| `GET` | `/api/auth/me` or `/api/auth/session` | Read the signed-in user and assigned workspaces |
+| `POST` | `/api/auth/select-workspace?workspace_id={id}` | Select an assigned active workspace |
+| `GET` / `POST` | `/api/workspaces` | List accessible workspaces or create an organization project |
+| `POST` | `/api/workspaces/{workspace_id}/db-config` | Validate and configure the workspace PostgreSQL connection |
+| `POST` | `/api/workspaces/{workspace_id}/invitations` | Create an editor/viewer invite link (organization owner only) |
+| `GET` | `/api/workspaces/{workspace_id}/members` | List workspace collaborators |
+| `PUT` | `/api/workspaces/{workspace_id}/members/{user_id}` | Change a collaborator's role (organization owner only) |
+| `GET` | `/api/invites/{token}` | View invitation details |
+| `POST` | `/api/invites/accept` | Accept an invite and join its workspace |
 | `GET` | `/api/workspace/status` | Detect uncommitted database changes vs current HEAD snapshot |
 | `GET` | `/api/demo/scenarios` | List built-in demo scenarios and their SQL scripts |
 | `POST` | `/api/demo/simulate` | Execute a demo scenario or arbitrary SQL against PostgreSQL |
@@ -281,9 +357,15 @@ All versioning features are accessible via HTTP REST endpoints at `/api`:
 | `POST` | `/api/checkout/commits/{commit_id}` | Checkout commit in detached HEAD mode (`?allow_dirty=true`) |
 | `POST` | `/api/checkout/branches/{name}` | Switch to branch and restore database (`?allow_dirty=true`) |
 | `GET` | `/api/diff/{from_id}/{to_id}` | Compute schema and row changes between two commits |
-| `POST` | `/api/merge` | Execute 3-way merge (`{ source_branch, author, message }`) |
+| `POST` | `/api/merge` | Merge a source branch or commit; `"is_preview": true` analyzes without applying |
 | `POST` | `/api/storage/benchmark` | Run storage benchmark on commits or synthetic workload |
 | `POST` | `/api/rollback` | Rollback to target commit (`{ commit_id, author, allow_dirty }`) |
+| `GET` | `/api/reports` | Build an activity, data/schema, or merge/conflict report |
+| `GET` | `/api/reports/export/csv` or `/api/reports/export/pdf` | Download the filtered report |
+| `POST` | `/api/assistant/ask` | Ask a read-only natural-language question about commit history |
+| `GET` | `/api/assistant/suggestions` | Get suggested Ask DataGit questions |
+
+Viewers can call read-only endpoints, while editor/owner sessions are required for writes. A preview merge is read-only and can be requested by a viewer.
 
 ---
 
@@ -300,4 +382,13 @@ All versioning features are accessible via HTTP REST endpoints at `/api`:
 - By design, DataGit uses a neutral grey-black zinc palette (`#09090b` / `#161619` / `#1d1d21`) with zero blue or slate cast for improved visual contrast and eye comfort during long database sessions.
 
 #### Q: How do I re-seed or reset the demo database?
-- Run `npm run seed` or `python backend/populate_demo_db.py` from the project root. This recreates the sample tables, branches, and commits cleanly.
+- From the repository root in PowerShell, run `$env:PYTHONPATH = "backend"` and then `.\.venv\Scripts\python.exe .\backend\populate_demo_db.py`. This recreates the sample tables, branches, and commits cleanly.
+
+#### Q: Why does an invitation open a `localhost` address for my teammate?
+- `localhost` points to the computer opening the link. Set `FRONTEND_URL` to your publicly reachable frontend address before creating the invite, then create a fresh link and share that URL. Invite links are single-use and expire after seven days.
+
+#### Q: Why can a viewer open reports but not create commits or merge?
+- That is expected: viewers have read-only access. Ask the organization owner to change the collaborator's role to **Editor** in **Manage team**.
+
+#### Q: Why does a report fail to export as PDF?
+- Ensure the Python dependencies are installed from the repository's `requirements.txt`; PDF export uses the `reportlab` package.
