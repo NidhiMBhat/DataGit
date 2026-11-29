@@ -1,6 +1,7 @@
 import os
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from dagit.api.security import (
@@ -8,6 +9,7 @@ from dagit.api.security import (
     verify_read_access,
     verify_write_access,
 )
+from dagit.assistant.assistant_service import ask_datagit, get_suggested_questions
 from dagit.auth.service import (
     AuthenticatedSession,
     accept_invitation,
@@ -28,6 +30,12 @@ from dagit.auth.dependencies import get_current_context
 from dagit.auth.invites import accept_invite, create_invite, get_invite_details
 from dagit.db.connection import get_workspace_db_cursor
 from dagit.diff.diff_service import compare_commits, compare_snapshots
+from dagit.reports.merge_events import get_tracking_start_date
+from dagit.reports.report_service import (
+    generate_csv_report,
+    generate_pdf_report,
+    generate_report,
+)
 from dagit.versioning.branch import create_branch, list_branches
 from dagit.versioning.checkout import checkout_branch, checkout_commit
 from dagit.versioning.commit import create_commit
@@ -70,6 +78,8 @@ class MergeRequest(BaseModel):
     source_branch: str | None = None
     author: str = Field(default="DataGit", min_length=1, max_length=100)
     message: str | None = None
+    is_preview: bool = False
+    workspace_id: str = "default"
 
 
 class SyntheticWorkloadRequest(BaseModel):
@@ -718,40 +728,46 @@ def read_schema(
 @router.post("/merge")
 def post_merge(
     request: MergeRequest,
-    actor: AuthenticatedSession | None = Depends(verify_write_access),
+    http_request: Request,
 ):
+    actor = (
+        verify_read_access(http_request)
+        if request.is_preview
+        else verify_write_access(http_request)
+    )
     if (request.source_commit_id is None) == (request.source_branch is None):
         raise HTTPException(
             status_code=422,
             detail="Provide exactly one of source_commit_id or source_branch",
         )
+    if actor is not None:
+        workspace_id = _workspace_id(actor)
+    else:
+        workspace_id = (
+            None if request.workspace_id == "default" else request.workspace_id
+        )
+    author = actor.username if actor is not None else request.author
+    actor_id = actor.user_id if actor is not None else None
     try:
         if request.source_branch is not None:
-            if actor is not None:
-                commit_id = merge_branch(
-                    request.source_branch,
-                    actor.username,
-                    request.message,
-                    workspace_id=_workspace_id(actor),
-                    actor_id=actor.user_id,
-                )
-            else:
-                commit_id = merge_branch(
-                    request.source_branch, request.author, request.message
-                )
+            commit_id = merge_branch(
+                request.source_branch,
+                author,
+                request.message,
+                workspace_id=workspace_id,
+                actor_id=actor_id,
+                is_preview=request.is_preview,
+            )
         elif request.source_commit_id is not None:
-            if actor is not None:
-                commit_id = merge_commits(
-                    request.source_commit_id,
-                    actor.username,
-                    request.message,
-                    workspace_id=_workspace_id(actor),
-                    actor_id=actor.user_id,
-                )
-            else:
-                commit_id = merge_commits(
-                    request.source_commit_id, request.author, request.message
-                )
+            commit_id = merge_commits(
+                request.source_commit_id,
+                author,
+                request.message,
+                source_branch=request.source_branch,
+                workspace_id=workspace_id,
+                actor_id=actor_id,
+                is_preview=request.is_preview,
+            )
         else:
             raise HTTPException(
                 status_code=422,
@@ -764,7 +780,7 @@ def post_merge(
         ) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
-    return {"merge_commit_id": commit_id}
+    return {"merge_commit_id": commit_id, "preview": request.is_preview}
 
 
 @router.post("/storage/benchmark")
@@ -912,3 +928,145 @@ def post_demo_simulate(
         return {**result, "workspace_status": status}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/reports")
+def read_report(
+    mode: str = Query("activity", pattern="^(activity|data_schema|merge_conflict)$"),
+    date_range: str = Query("monthly", pattern="^(weekly|monthly|custom)$"),
+    start_date: str | None = None,
+    end_date: str | None = None,
+    branch: str | None = None,
+    table: str | None = None,
+    timezone: str = "UTC",
+    workspace_id: str = "default",
+    actor: AuthenticatedSession | None = Depends(verify_read_access),
+):
+    """Generate dynamic analytics report for activity, data/schema changes, or merge outcomes."""
+    try:
+        return generate_report(
+            mode=mode,
+            date_range=date_range,
+            start_date=start_date,
+            end_date=end_date,
+            branch=branch,
+            table=table,
+            workspace_id=_workspace_id(actor) if actor is not None else workspace_id,
+            tz_label=timezone,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/reports/export/csv")
+def export_report_csv(
+    mode: str = Query("activity", pattern="^(activity|data_schema|merge_conflict)$"),
+    date_range: str = Query("monthly", pattern="^(weekly|monthly|custom)$"),
+    start_date: str | None = None,
+    end_date: str | None = None,
+    branch: str | None = None,
+    table: str | None = None,
+    timezone: str = "UTC",
+    workspace_id: str = "default",
+    actor: AuthenticatedSession | None = Depends(verify_read_access),
+):
+    """Export the dynamic report as CSV reconciling with the dashboard query."""
+    try:
+        report_data = generate_report(
+            mode=mode,
+            date_range=date_range,
+            start_date=start_date,
+            end_date=end_date,
+            branch=branch,
+            table=table,
+            workspace_id=_workspace_id(actor) if actor is not None else workspace_id,
+            tz_label=timezone,
+        )
+        csv_content, filename = generate_csv_report(report_data)
+        return Response(
+            content=csv_content,
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/reports/export/pdf")
+def export_report_pdf(
+    mode: str = Query("activity", pattern="^(activity|data_schema|merge_conflict)$"),
+    date_range: str = Query("monthly", pattern="^(weekly|monthly|custom)$"),
+    start_date: str | None = None,
+    end_date: str | None = None,
+    branch: str | None = None,
+    table: str | None = None,
+    timezone: str = "UTC",
+    workspace_id: str = "default",
+    actor: AuthenticatedSession | None = Depends(verify_read_access),
+):
+    """Export the dynamic report as PDF with active filters, summary totals, charts, and details."""
+    try:
+        report_data = generate_report(
+            mode=mode,
+            date_range=date_range,
+            start_date=start_date,
+            end_date=end_date,
+            branch=branch,
+            table=table,
+            workspace_id=_workspace_id(actor) if actor is not None else workspace_id,
+            tz_label=timezone,
+        )
+        pdf_bytes, filename = generate_pdf_report(report_data)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/reports/meta")
+def read_reports_metadata(
+    actor: AuthenticatedSession | None = Depends(verify_read_access),
+):
+    """Retrieve metadata about report capabilities and historical tracking start date."""
+    return {
+        "modes": ["activity", "data_schema", "merge_conflict"],
+        "date_ranges": ["weekly", "monthly", "custom"],
+        "merge_outcome_tracking_started_at": get_tracking_start_date(
+            _workspace_id(actor) if actor is not None else "default"
+        ),
+    }
+
+
+class AssistantAskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    context_filters: dict[str, Any] | None = None
+    workspace_id: str = "default"
+    timezone: str = "UTC"
+
+
+@router.post("/assistant/ask")
+def post_assistant_ask(
+    request: AssistantAskRequest,
+    actor: AuthenticatedSession | None = Depends(verify_read_access),
+):
+    """Ask DataGit: Read-only RAG assistant for repository statistics, evidence, and explanations."""
+    try:
+        return ask_datagit(
+            question=request.question,
+            context_filters=request.context_filters,
+            workspace_id=(
+                _workspace_id(actor) if actor is not None else request.workspace_id
+            ),
+            tz_label=request.timezone,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/assistant/suggestions", dependencies=[Depends(verify_read_access)])
+def read_assistant_suggestions():
+    """Return categorized suggested questions for Ask DataGit."""
+    return {"suggestions": get_suggested_questions()}

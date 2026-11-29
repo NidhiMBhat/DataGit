@@ -17,6 +17,8 @@ _INTERNAL_TABLES = {
     "sessions",
     "workspace_invitations",
     "workspace_invites",
+    "datagit_merge_events",
+    "datagit_tracking_meta",
 }
 
 _ALLOWED_PRIVILEGES = {
