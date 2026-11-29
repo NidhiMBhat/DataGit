@@ -1,8 +1,19 @@
-from dagit.db.connection import get_db_cursor
+from contextlib import nullcontext
+from dagit.db.connection import get_workspace_db_cursor
 
-def init_metadata_tables():
+def init_metadata_tables(workspace_id: str | None = None, cursor=None) -> None:
     """Create and initialize DataGit's internal metadata tables."""
-    with get_db_cursor(commit=True) as cursor:
+    if cursor is None:
+        from dagit.auth.schema import init_auth_tables
+
+        init_auth_tables()
+
+    context = (
+        get_workspace_db_cursor(workspace_id, commit=True)
+        if cursor is None
+        else nullcontext(cursor)
+    )
+    with context as cursor:
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS datagit_states (
                 state_id VARCHAR(64) PRIMARY KEY,
@@ -16,8 +27,15 @@ def init_metadata_tables():
                 state_id VARCHAR(64) REFERENCES datagit_states(state_id),
                 message TEXT NOT NULL,
                 author VARCHAR(100) NOT NULL,
-                timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                timestamp TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+                actor_id UUID,
+                workspace_id UUID
             );
+
+            ALTER TABLE datagit_commits
+                ADD COLUMN IF NOT EXISTS actor_id UUID;
+            ALTER TABLE datagit_commits
+                ADD COLUMN IF NOT EXISTS workspace_id UUID;
 
             CREATE TABLE IF NOT EXISTS datagit_branches (
                 name VARCHAR(128) PRIMARY KEY,

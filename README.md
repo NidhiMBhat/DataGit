@@ -24,23 +24,35 @@ DB_PORT=5432
 DB_NAME=datagit_db
 DB_USER=postgres
 DB_PASSWORD=your_password
+DATAGIT_ENCRYPTION_KEY=generate-a-unique-fernet-key
 ```
 
-Create the `datagit_db` database in PostgreSQL before using DataGit. Keep real credentials out of version control.
+Create the `datagit_db` control database in PostgreSQL before using DataGit. Create a separate PostgreSQL database for each DataGit project; project connection details are entered during organization/project setup and stored encrypted in the control database. Keep real credentials and the encryption key out of version control. Generate a key after installing requirements:
+
+```powershell
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
 ## Authentication and operational safeguards
 
-Optional environment variables harden API endpoints for shared or production-like environments:
+DataGit supports individual and organization accounts. Each registration creates a personal or organization workspace; either account type can configure a workspace-specific PostgreSQL connection or fall back to the server's `DB_*` settings. New passwords must contain at least six characters and are stored as salted PBKDF2 hashes. Only organization owners can manage collaborators and invite employees as editors or viewers. Invitation links are single-use and expire after seven days. Configure SMTP to send invitations by email; without SMTP, the API returns a link to share manually.
+
+Session tokens are random, stored only as hashes in the control database, and sent in an HTTP-only cookie. Project database credentials are encrypted with `DATAGIT_ENCRYPTION_KEY`; back up this key securely because DataGit cannot decrypt stored credentials without it. The project form defaults to PostgreSQL's `prefer` SSL mode for local development; set project SSL mode to `require` or `verify-full` in production. Provide site TLS and set `DATAGIT_COOKIE_SECURE=true` when TLS terminates at a reverse proxy.
 
 | Variable | Purpose |
 |---|---|
-| `DATAGIT_API_KEY` | Admin/write API key required for all `GET` and `POST` endpoints when set (via `X-API-Key` or `Authorization: Bearer`) |
-| `DATAGIT_READ_API_KEY` | Read-only API key permitted on `GET` endpoints; rejected with `403` on mutating `POST` endpoints |
-| `DATAGIT_REQUIRE_AUTH` | Set to `true` to fail closed (`401`) if no API key environment variables are configured |
-| `DATAGIT_READ_ONLY` | Set to `true` to block all mutating `POST` endpoints with `403` |
-| `DATAGIT_PROTECT_UNCOMMITTED` | Set to `true` to refuse `checkout` and `rollback` with `409` when uncommitted working database changes exist unless `allow_dirty=true` is passed |
+| `DATAGIT_ENCRYPTION_KEY` | Required to create projects; Fernet key used to encrypt saved target database credentials |
+| `DATAGIT_REQUIRE_AUTH` | Authentication is required by default; set to `false` only for isolated legacy/local development |
+| `DATAGIT_API_KEY` | Optional legacy admin API key for non-browser integrations |
+| `DATAGIT_READ_API_KEY` | Optional legacy read-only API key; rejected on mutating endpoints |
+| `DATAGIT_COOKIE_SECURE` | Set to `true` when the public site uses HTTPS, including TLS termination at a reverse proxy |
+| `DATAGIT_CORS_ORIGINS` | Comma-separated allowed browser origins; defaults to localhost Vite development origins |
+| `FRONTEND_URL` | Publicly reachable frontend base URL used for invitation links; defaults to `http://localhost:5173` for local development |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` | Configure authenticated STARTTLS email delivery for workspace invitations; `SMTP_PORT` defaults to `587`, and `SMTP_FROM` defaults to `SMTP_USER` |
+| `DATAGIT_READ_ONLY` | Set to `true` to block all mutating API operations |
+| `DATAGIT_PROTECT_UNCOMMITTED` | Set to `true` to refuse `checkout` and `rollback` with `409` when uncommitted changes exist unless `allow_dirty=true` is passed |
 
-When none of the authentication variables are set, endpoints remain open for local development.
+Viewer sessions can read and analyze their assigned projects. Only editor sessions can create commits, branches, merges, checkouts, rollbacks, or execute database-changing demos. API-key compatibility is intended for trusted integrations; do not expose admin API keys to browsers.
 
 ## Backend API
 
@@ -108,6 +120,22 @@ The API is mounted at `/api`:
 
 | Method | Path | Purpose |
 |---|---|---|
+| `POST` | `/api/auth/register` | Register an individual or organization account |
+| `POST` | `/api/auth/organizations` | Register an organization administrator and initialize its first project |
+| `POST` | `/api/auth/login` | Sign in and create a browser session |
+| `GET` | `/api/auth/session` | Get current user, role, and assigned projects |
+| `GET` | `/api/auth/me` | Alias for current session details |
+| `POST` | `/api/auth/logout` | Revoke the current session |
+| `POST` | `/api/auth/select-workspace` | Select an assigned project |
+| `POST` | `/api/auth/invitations/accept` | Accept an invitation while signed in |
+| `POST` | `/api/workspaces/{workspace_id}/db-config` | Validate and configure a workspace database or use `DB_*` |
+| `POST` | `/api/workspaces/{workspace_id}/invites` | Create an editor/viewer invite (organization owner only) |
+| `GET` | `/api/invites/{token}` | View invitation details |
+| `POST` | `/api/invites/accept` | Accept an invite and register or sign in the invitee |
+| `POST` | `/api/workspaces` | Create a project (organization administrator only) |
+| `POST` | `/api/workspaces/{workspace_id}/invitations` | Create a single-use viewer/editor invitation (organization owner only) |
+| `GET` | `/api/workspaces/{workspace_id}/members` | List collaborators (organization administrator only) |
+| `PUT` | `/api/workspaces/{workspace_id}/members/{user_id}` | Change a collaborator's project role |
 | `GET` | `/api/schema` | Inspect database schema for live database, a branch HEAD, or a specific commit (`?commit_id=X` or `?branch=Y`) |
 | `POST` | `/api/commits` | Snapshot the current database and create a commit |
 | `GET` | `/api/commits/{commit_id}` | Retrieve commit metadata |
@@ -192,8 +220,13 @@ Normal commits currently store full JSON snapshots as content-addressed local fi
 - **Conflict-aware merges:** merge non-overlapping changes across tables, rows, views, sequences, indexes, triggers, and privileges, and report conflicts; successful merges create two-parent commits.
 - **Storage evaluation:** support multi-iteration PostgreSQL JSONB benchmarks, relation/index overhead (`pg_total_relation_size`), synthetic workload generation, deterministic delta and shared-table reconstruction with SHA-256 verification, and storage strategy recommendations.
 - **API security and safeguards:** add `X-API-Key` / Bearer read vs. write authentication, read-only mode (`DATAGIT_READ_ONLY`), and dirty-workspace protection (`DATAGIT_PROTECT_UNCOMMITTED` / `allow_dirty`).
+- **Organization authentication and project access:** organization registration, secure password/session handling, separately configured PostgreSQL projects with encrypted credentials, invitation-based employee onboarding, editor/viewer membership checks, and authenticated commit actor attribution.
+- **Project/collaborator onboarding UI:** entry screen for organization registration and sign-in; project creation, project selection, invite-link generation, and collaborator role management are available without changing the existing dashboard tabs.
 - **Tests:** unit, API security, frontend root/asset serving, CORS preflight, PostgreSQL restoration, storage-benchmark, and end-to-end PostgreSQL integration workflow coverage across branching, checkout, detached HEAD, rollback, merges, conflicts, and transaction rollbacks.
 
 ## What's pending
 
+- **Account recovery and verification:** password reset and email verification are not implemented. Email invitation delivery works when SMTP is configured.
+- **Automated auth tests:** add focused tests for organization/project setup, invitations, session expiry/revocation, workspace isolation, editor/viewer access, and actor attribution; validate against PostgreSQL as well as mocked/unit-level cases.
+- **Deployment hardening:** configure TLS, secure cookies, a stable secrets manager for the Fernet key, database network restrictions, and production CORS origins before exposing the service publicly.
 - **Storage backend migration (optional):** adopt delta or shared-table persistence for normal commits if benchmark findings for target production workloads justify moving beyond content-addressed full JSON files.

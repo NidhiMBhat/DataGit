@@ -1,5 +1,5 @@
 from dagit.api.security import DirtyWorkspaceError, is_dirty_protection_enabled
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 from dagit.versioning.metadata import init_metadata_tables
 from dagit.versioning.restore import restore_snapshot_in_cursor
 from dagit.versioning.snapshot import compute_snapshot_hash, generate_database_snapshot
@@ -42,10 +42,11 @@ def checkout_commit(
     commit_id: int,
     allow_dirty: bool = False,
     require_clean: bool = False,
+    workspace_id: str | None = None,
 ) -> int:
     """Restore a commit and enter detached-HEAD mode."""
-    init_metadata_tables()
-    with get_db_cursor(commit=True) as cursor:
+    init_metadata_tables(workspace_id=workspace_id)
+    with get_workspace_db_cursor(workspace_id, commit=True) as cursor:
         cursor.execute(
             "SELECT singleton FROM datagit_workspace WHERE singleton = TRUE FOR UPDATE;"
         )
@@ -71,10 +72,11 @@ def checkout_branch(
     name: str,
     allow_dirty: bool = False,
     require_clean: bool = False,
+    workspace_id: str | None = None,
 ) -> int | None:
     """Restore a branch head and make that branch active."""
-    init_metadata_tables()
-    with get_db_cursor(commit=True) as cursor:
+    init_metadata_tables(workspace_id=workspace_id)
+    with get_workspace_db_cursor(workspace_id, commit=True) as cursor:
         cursor.execute(
             "SELECT singleton FROM datagit_workspace WHERE singleton = TRUE FOR UPDATE;"
         )

@@ -59,7 +59,12 @@ export async function apiRequest<T = unknown>(
   }
 
   try {
-    const response = await fetch(url, { ...restOptions, headers, body: finalBody });
+    const response = await fetch(url, {
+      ...restOptions,
+      headers,
+      body: finalBody,
+      credentials: restOptions.credentials ?? 'include',
+    });
 
     let data: unknown = null;
     const contentType = response.headers.get('content-type');

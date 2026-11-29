@@ -2,7 +2,7 @@ import json
 from typing import Any
 
 from psycopg2 import sql
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 from dagit.versioning.commit import record_commit_in_cursor
 from dagit.versioning.metadata import init_metadata_tables
 from dagit.versioning.restore import restore_snapshot_in_cursor
@@ -17,6 +17,13 @@ _INTERNAL_TABLES = (
     "datagit_branches",
     "datagit_workspace",
     "datagit_commit_parents",
+    "users",
+    "organizations",
+    "workspaces",
+    "workspace_memberships",
+    "sessions",
+    "workspace_invitations",
+    "workspace_invites",
 )
 _NAMED_COLLECTIONS = {
     "columns": "name",
@@ -456,10 +463,12 @@ def merge_commits(
     source_commit_id: int,
     author: str = "DataGit",
     message: str | None = None,
+    workspace_id: str | None = None,
+    actor_id: str | None = None,
 ) -> int:
     """Merge a commit into the active branch and atomically apply a conflict-free result."""
-    init_metadata_tables()
-    with get_db_cursor() as cursor:
+    init_metadata_tables(workspace_id=workspace_id)
+    with get_workspace_db_cursor(workspace_id) as cursor:
         cursor.execute("""
             SELECT w.active_branch, b.head_commit
             FROM datagit_workspace w
@@ -512,7 +521,7 @@ def merge_commits(
         raise MergeConflictError(result["conflicts"])
     merged_snapshot = result["snapshot"]
 
-    with get_db_cursor(commit=True) as cursor:
+    with get_workspace_db_cursor(workspace_id, commit=True) as cursor:
         cursor.execute("""
             SELECT w.active_branch, b.head_commit
             FROM datagit_workspace w
@@ -555,13 +564,27 @@ def merge_commits(
             author,
             parent_commit_id=target_commit_id,
             second_parent_commit_id=source_commit_id,
+            actor_id=actor_id,
+            workspace_id=workspace_id,
         )
 
 
-def merge_branch(name: str, author: str = "DataGit", message: str | None = None) -> int:
-    with get_db_cursor() as cursor:
+def merge_branch(
+    name: str,
+    author: str = "DataGit",
+    message: str | None = None,
+    workspace_id: str | None = None,
+    actor_id: str | None = None,
+) -> int:
+    with get_workspace_db_cursor(workspace_id) as cursor:
         cursor.execute("SELECT head_commit FROM datagit_branches WHERE name = %s;", (name,))
         branch = cursor.fetchone()
     if branch is None or branch["head_commit"] is None:
         raise ValueError(f"Branch {name!r} does not have a commit to merge")
-    return merge_commits(branch["head_commit"], author=author, message=message)
+    return merge_commits(
+        branch["head_commit"],
+        author=author,
+        message=message,
+        workspace_id=workspace_id,
+        actor_id=actor_id,
+    )

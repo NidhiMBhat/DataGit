@@ -5,7 +5,11 @@ from typing import Any
 
 from psycopg2.extras import Json
 
-from dagit.db.connection import get_db_connection, get_db_cursor
+from dagit.db.connection import (
+    get_db_connection,
+    get_workspace_db_connection,
+    get_workspace_db_cursor,
+)
 from dagit.diff.diff_service import compare_snapshots
 from dagit.versioning.snapshot import compute_snapshot_hash
 from dagit.versioning.storage import load_snapshot_from_storage
@@ -281,7 +285,11 @@ def _build_recommendation(measurements: dict[str, dict[str, Any]], snapshot_coun
     }
 
 
-def benchmark_snapshots(snapshots: list[dict[str, Any]], iterations: int = 1) -> dict[str, Any]:
+def benchmark_snapshots(
+    snapshots: list[dict[str, Any]],
+    iterations: int = 1,
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
     """Compare PostgreSQL JSONB payload sizes, relation overhead, and reconstruction times."""
     if not snapshots:
         raise ValueError("Provide at least one snapshot to benchmark")
@@ -323,7 +331,11 @@ def benchmark_snapshots(snapshots: list[dict[str, Any]], iterations: int = 1) ->
 
     expected_hashes = [compute_snapshot_hash(snapshot) for snapshot in snapshots]
 
-    connection = get_db_connection()
+    connection = (
+        get_workspace_db_connection(workspace_id)
+        if workspace_id is not None
+        else get_db_connection()
+    )
     cursor = connection.cursor()
     try:
         cursor.execute("""
@@ -525,14 +537,18 @@ def benchmark_snapshots(snapshots: list[dict[str, Any]], iterations: int = 1) ->
         connection.close()
 
 
-def benchmark_commits(commit_ids: list[int], iterations: int = 1) -> dict[str, Any]:
+def benchmark_commits(
+    commit_ids: list[int],
+    iterations: int = 1,
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
     if not commit_ids:
         raise ValueError("Provide at least one commit ID to benchmark")
     if len(commit_ids) > 100:
         raise ValueError("Benchmark at most 100 commits per request")
     if any(type(commit_id) is not int or commit_id < 1 for commit_id in commit_ids):
         raise ValueError("Commit IDs must be positive integers")
-    with get_db_cursor() as cursor:
+    with get_workspace_db_cursor(workspace_id) as cursor:
         cursor.execute(
             "SELECT commit_id, state_id FROM datagit_commits WHERE commit_id = ANY(%s);",
             (commit_ids,),
@@ -545,5 +561,7 @@ def benchmark_commits(commit_ids: list[int], iterations: int = 1) -> dict[str, A
         load_snapshot_from_storage(states[commit_id])
         for commit_id in commit_ids
     ]
-    result = benchmark_snapshots(snapshots, iterations=iterations)
+    result = benchmark_snapshots(
+        snapshots, iterations=iterations, workspace_id=workspace_id
+    )
     return {"commit_ids": commit_ids, **result}

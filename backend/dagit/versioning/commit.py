@@ -1,7 +1,7 @@
 from dagit.versioning.snapshot import generate_database_snapshot, compute_snapshot_hash
 from dagit.versioning.storage import save_snapshot_to_storage
 from dagit.versioning.metadata import init_metadata_tables
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 
 
 def record_commit_in_cursor(
@@ -11,6 +11,8 @@ def record_commit_in_cursor(
     author: str,
     parent_commit_id: int | None = None,
     second_parent_commit_id: int | None = None,
+    actor_id: str | None = None,
+    workspace_id: str | None = None,
 ) -> int:
     state_id = compute_snapshot_hash(snapshot_data)
     storage_ref = save_snapshot_to_storage(state_id, snapshot_data)
@@ -53,10 +55,12 @@ def record_commit_in_cursor(
         ON CONFLICT (state_id) DO NOTHING;
     """, (state_id, storage_ref))
     cursor.execute("""
-        INSERT INTO datagit_commits (parent_commit, state_id, message, author)
-        VALUES (%s, %s, %s, %s)
+        INSERT INTO datagit_commits (
+            parent_commit, state_id, message, author, actor_id, workspace_id
+        )
+        VALUES (%s, %s, %s, %s, %s, %s)
         RETURNING commit_id;
-    """, (parent_commit_id, state_id, message, author))
+    """, (parent_commit_id, state_id, message, author, actor_id, workspace_id))
     commit_id = cursor.fetchone()["commit_id"]
 
     if parent_commit_id is not None:
@@ -84,19 +88,31 @@ def record_commit_in_cursor(
     return commit_id
 
 
-def create_commit(message: str, author: str, parent_commit_id: int | None = None) -> int:
+def create_commit(
+    message: str,
+    author: str,
+    parent_commit_id: int | None = None,
+    workspace_id: str | None = None,
+    actor_id: str | None = None,
+) -> int:
     """
     1. Initializes metadata schema if missing.
     2. Generates current database snapshot.
     3. Hashes and saves snapshot to storage.
     4. Records commit and state references in DB.
     """
-    init_metadata_tables()
+    init_metadata_tables(workspace_id=workspace_id)
 
     # 1. Generate the current database snapshot
-    snapshot_data = generate_database_snapshot()
+    snapshot_data = generate_database_snapshot(workspace_id=workspace_id)
 
-    with get_db_cursor(commit=True) as cursor:
+    with get_workspace_db_cursor(workspace_id, commit=True) as cursor:
         return record_commit_in_cursor(
-            cursor, snapshot_data, message, author, parent_commit_id
+            cursor,
+            snapshot_data,
+            message,
+            author,
+            parent_commit_id,
+            actor_id=actor_id,
+            workspace_id=workspace_id,
         )

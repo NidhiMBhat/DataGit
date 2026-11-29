@@ -20,12 +20,45 @@ def test_api_exposes_backend_versioning_routes():
     assert "/api/schema" in paths
     assert "/api/workspace/status" in paths
     assert "/api/demo/simulate" in paths
+    assert "/api/auth/register" in paths
+    assert "/api/auth/me" in paths
+    assert "/api/workspaces/{workspace_id}/db-config" in paths
+    assert "/api/workspaces/{workspace_id}/invites" in paths
+    assert "/api/invites/{token}" in paths
+    assert "/api/invites/accept" in paths
+
+
+def test_api_requires_authentication_by_default(monkeypatch):
+    monkeypatch.delenv("DATAGIT_API_KEY", raising=False)
+    monkeypatch.delenv("DATAGIT_READ_API_KEY", raising=False)
+    monkeypatch.delenv("DATAGIT_REQUIRE_AUTH", raising=False)
+
+    assert client.get("/api/branches").status_code == 401
+
+
+def test_invalid_session_cookie_does_not_fall_back_to_api_key(monkeypatch):
+    monkeypatch.setenv("DATAGIT_API_KEY", "admin-key")
+
+    def expired_session(token):
+        raise ValueError("expired")
+
+    monkeypatch.setattr("dagit.api.security.get_current_context", expired_session)
+
+    response = client.get(
+        "/api/branches",
+        headers={"Cookie": "datagit_session=expired", "X-API-Key": "admin-key"},
+    )
+
+    assert response.status_code == 401
 
 
 def test_api_enforces_api_keys_and_role_permissions(monkeypatch):
     monkeypatch.setenv("DATAGIT_API_KEY", "write-secret")
     monkeypatch.setenv("DATAGIT_READ_API_KEY", "read-secret")
-    monkeypatch.setattr("dagit.api.routes.list_branches", lambda: [{"name": "main", "is_current": True}])
+    monkeypatch.setattr(
+        "dagit.api.routes.list_branches",
+        lambda **kwargs: [{"name": "main", "is_current": True}],
+    )
     monkeypatch.setattr("dagit.api.routes.create_commit", lambda m, a, p=None: 42)
 
     assert client.get("/api/branches").status_code == 401
@@ -61,7 +94,8 @@ def test_api_blocks_mutations_in_read_only_mode(monkeypatch):
     monkeypatch.delenv("DATAGIT_API_KEY", raising=False)
     monkeypatch.delenv("DATAGIT_READ_API_KEY", raising=False)
     monkeypatch.delenv("DATAGIT_REQUIRE_AUTH", raising=False)
-    monkeypatch.setattr("dagit.api.routes.list_branches", lambda: [])
+    monkeypatch.setenv("DATAGIT_REQUIRE_AUTH", "false")
+    monkeypatch.setattr("dagit.api.routes.list_branches", lambda **kwargs: [])
 
     assert client.get("/api/branches").status_code == 200
     resp = client.post("/api/commits", json={"message": "m", "author": "a"})
@@ -74,6 +108,7 @@ def test_api_maps_dirty_workspace_to_conflict(monkeypatch):
     monkeypatch.delenv("DATAGIT_API_KEY", raising=False)
     monkeypatch.delenv("DATAGIT_READ_API_KEY", raising=False)
     monkeypatch.delenv("DATAGIT_REQUIRE_AUTH", raising=False)
+    monkeypatch.setenv("DATAGIT_REQUIRE_AUTH", "false")
 
     def _raise_dirty(*args, **kwargs):
         raise DirtyWorkspaceError("Working database has uncommitted changes")
@@ -93,6 +128,7 @@ def test_api_storage_benchmark_validates_and_runs_synthetic_workload(monkeypatch
     monkeypatch.delenv("DATAGIT_API_KEY", raising=False)
     monkeypatch.delenv("DATAGIT_READ_API_KEY", raising=False)
     monkeypatch.delenv("DATAGIT_REQUIRE_AUTH", raising=False)
+    monkeypatch.setenv("DATAGIT_REQUIRE_AUTH", "false")
 
     assert client.post("/api/storage/benchmark", json={}).status_code == 422
     assert client.post(
@@ -102,7 +138,7 @@ def test_api_storage_benchmark_validates_and_runs_synthetic_workload(monkeypatch
 
     monkeypatch.setattr(
         "dagit.api.routes.benchmark_snapshots",
-        lambda snapshots, iterations=1: {
+        lambda snapshots, iterations=1, **kwargs: {
             "snapshot_count": len(snapshots),
             "iterations": iterations,
             "measurements": {},

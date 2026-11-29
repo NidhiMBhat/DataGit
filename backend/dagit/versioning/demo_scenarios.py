@@ -3,7 +3,7 @@ Live Demo Scenarios for DataGit E-commerce Database
 Provides deterministic, high-impact database modifications for live presentations.
 """
 
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 from dagit.versioning.checkout import checkout_commit
 from dagit.versioning.metadata import init_metadata_tables
 from dagit.versioning.restore import restore_snapshot_in_cursor
@@ -82,12 +82,16 @@ DEMO_SCENARIOS = {
 }
 
 
-def execute_demo_scenario(scenario_key: str, custom_sql: str | None = None) -> dict:
+def execute_demo_scenario(
+    scenario_key: str,
+    custom_sql: str | None = None,
+    workspace_id: str | None = None,
+) -> dict:
     """Execute a predefined scenario or custom SQL against the active database."""
-    init_metadata_tables()
+    init_metadata_tables(workspace_id=workspace_id)
 
     if scenario_key == "reset_clean":
-        with get_db_cursor(commit=True) as cursor:
+        with get_workspace_db_cursor(workspace_id, commit=True) as cursor:
             cursor.execute("""
                 SELECT w.active_branch, w.detached_commit, b.head_commit
                 FROM datagit_workspace w
@@ -134,7 +138,7 @@ def execute_demo_scenario(scenario_key: str, custom_sql: str | None = None) -> d
     else:
         raise ValueError(f"Unknown demo scenario: {scenario_key}. Available: {list(DEMO_SCENARIOS.keys())} or 'reset_clean', 'custom_sql'")
 
-    with get_db_cursor(commit=True) as cursor:
+    with get_workspace_db_cursor(workspace_id, commit=True) as cursor:
         cursor.execute(sql_to_run)
 
     return {

@@ -11,6 +11,13 @@ _INTERNAL_TABLES = {
     "datagit_branches",
     "datagit_workspace",
     "datagit_commit_parents",
+    "users",
+    "organizations",
+    "workspaces",
+    "workspace_memberships",
+    "sessions",
+    "workspace_invitations",
+    "workspace_invites",
 }
 
 def init_storage():

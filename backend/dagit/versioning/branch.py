@@ -1,14 +1,18 @@
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 from dagit.versioning.metadata import init_metadata_tables
 
 
-def create_branch(name: str, from_commit_id: int | None = None) -> dict:
+def create_branch(
+    name: str,
+    from_commit_id: int | None = None,
+    workspace_id: str | None = None,
+) -> dict:
     if not name or not name.strip() or len(name) > 128:
         raise ValueError("Branch name must contain 1 to 128 characters")
     name = name.strip()
-    init_metadata_tables()
+    init_metadata_tables(workspace_id=workspace_id)
 
-    with get_db_cursor(commit=True) as cursor:
+    with get_workspace_db_cursor(workspace_id, commit=True) as cursor:
         cursor.execute("SELECT 1 FROM datagit_branches WHERE name = %s;", (name,))
         if cursor.fetchone():
             raise ValueError(f"Branch already exists: {name}")
@@ -42,9 +46,9 @@ def create_branch(name: str, from_commit_id: int | None = None) -> dict:
         return dict(cursor.fetchone())
 
 
-def list_branches() -> list[dict]:
-    init_metadata_tables()
-    with get_db_cursor() as cursor:
+def list_branches(workspace_id: str | None = None) -> list[dict]:
+    init_metadata_tables(workspace_id=workspace_id)
+    with get_workspace_db_cursor(workspace_id) as cursor:
         cursor.execute("""
             SELECT b.name, b.head_commit, b.created_at,
                    (w.active_branch = b.name) AS is_current

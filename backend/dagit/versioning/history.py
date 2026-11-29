@@ -1,14 +1,18 @@
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 from dagit.versioning.metadata import init_metadata_tables
 
 
-def get_history(branch: str | None = None, limit: int | None = None) -> list[dict]:
+def get_history(
+    branch: str | None = None,
+    limit: int | None = None,
+    workspace_id: str | None = None,
+) -> list[dict]:
     """Return all commits reachable from a branch or current HEAD, newest-first."""
     if limit is not None and limit < 1:
         raise ValueError("History limit must be a positive integer")
-    init_metadata_tables()
+    init_metadata_tables(workspace_id=workspace_id)
 
-    with get_db_cursor() as cursor:
+    with get_workspace_db_cursor(workspace_id) as cursor:
         if branch is None:
             cursor.execute("""
                 SELECT w.active_branch, w.detached_commit, b.head_commit
@@ -60,9 +64,9 @@ def get_history(branch: str | None = None, limit: int | None = None) -> list[dic
         return commits
 
 
-def get_commit(commit_id: int) -> dict:
-    init_metadata_tables()
-    with get_db_cursor() as cursor:
+def get_commit(commit_id: int, workspace_id: str | None = None) -> dict:
+    init_metadata_tables(workspace_id=workspace_id)
+    with get_workspace_db_cursor(workspace_id) as cursor:
         cursor.execute("""
             SELECT c.commit_id, c.parent_commit, c.state_id, c.message, c.author, c.timestamp,
                    ARRAY(

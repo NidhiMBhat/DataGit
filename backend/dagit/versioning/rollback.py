@@ -1,5 +1,5 @@
 from dagit.api.security import DirtyWorkspaceError, is_dirty_protection_enabled
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 from dagit.versioning.commit import record_commit_in_cursor
 from dagit.versioning.metadata import init_metadata_tables
 from dagit.versioning.restore import restore_snapshot_in_cursor
@@ -12,10 +12,12 @@ def rollback(
     author: str = "DataGit",
     allow_dirty: bool = False,
     require_clean: bool = False,
+    workspace_id: str | None = None,
+    actor_id: str | None = None,
 ) -> int:
     """Restore a target state and record the rollback as a new commit."""
-    init_metadata_tables()
-    with get_db_cursor(commit=True) as cursor:
+    init_metadata_tables(workspace_id=workspace_id)
+    with get_workspace_db_cursor(workspace_id, commit=True) as cursor:
         cursor.execute("""
             SELECT w.active_branch, w.detached_commit, b.head_commit
             FROM datagit_workspace w
@@ -72,5 +74,7 @@ def rollback(
             f"Rollback to commit {commit_id}",
             author,
             parent_commit_id=current_head,
+            actor_id=actor_id,
+            workspace_id=workspace_id,
         )
     return rollback_commit_id

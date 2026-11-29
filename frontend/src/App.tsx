@@ -13,6 +13,7 @@ import { DiffTab } from './components/tabs/DiffTab';
 import { MergeTab } from './components/tabs/MergeTab';
 import { BenchmarkTab } from './components/tabs/BenchmarkTab';
 import { RollbackTab } from './components/tabs/RollbackTab';
+import { AuthGate } from './components/AuthGate';
 
 export const AppContent: React.FC = () => {
   const { activeTab } = useApp();
@@ -47,4 +48,10 @@ export const AppContent: React.FC = () => {
   );
 };
 
-export default AppContent;
+export const App: React.FC = () => (
+  <AuthGate>
+    <AppContent />
+  </AuthGate>
+);
+
+export default App;

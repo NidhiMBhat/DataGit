@@ -3,7 +3,7 @@ import json
 from contextlib import nullcontext
 
 from psycopg2 import sql
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 
 
 _INTERNAL_TABLES = (
@@ -12,6 +12,13 @@ _INTERNAL_TABLES = (
     "datagit_branches",
     "datagit_workspace",
     "datagit_commit_parents",
+    "users",
+    "organizations",
+    "workspaces",
+    "workspace_memberships",
+    "sessions",
+    "workspace_invitations",
+    "workspace_invites",
 )
 
 
@@ -19,11 +26,19 @@ def _serialized(value) -> str:
     return json.dumps(value, sort_keys=True, default=str, separators=(",", ":"))
 
 
-def generate_database_snapshot(target_conn_params=None, cursor=None):
+def generate_database_snapshot(
+    target_conn_params=None,
+    cursor=None,
+    workspace_id: str | None = None,
+):
     """Capture public application tables, constraints, rows, indexes, triggers, privileges, views, and sequences."""
     snapshot_data = {"tables": {}, "views": {}, "sequences": {}}
 
-    cursor_context = get_db_cursor() if cursor is None else nullcontext(cursor)
+    cursor_context = (
+        get_workspace_db_cursor(workspace_id)
+        if cursor is None
+        else nullcontext(cursor)
+    )
     with cursor_context as cursor:
         cursor.execute("""
             SELECT table_name

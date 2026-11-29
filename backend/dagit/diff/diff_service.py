@@ -1,6 +1,6 @@
 from typing import Any
 
-from dagit.db.connection import get_db_cursor
+from dagit.db.connection import get_workspace_db_cursor
 from dagit.diff.row_diff import diff_rows
 from dagit.diff.schema_diff import diff_schema
 from dagit.versioning.storage import load_snapshot_from_storage
@@ -41,8 +41,12 @@ def compare_snapshots(old_snapshot: dict[str, Any], new_snapshot: dict[str, Any]
     }
 
 
-def compare_commits(from_commit_id: int, to_commit_id: int) -> dict[str, Any]:
-    with get_db_cursor() as cursor:
+def compare_commits(
+    from_commit_id: int,
+    to_commit_id: int,
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
+    with get_workspace_db_cursor(workspace_id) as cursor:
         cursor.execute(
             "SELECT commit_id, state_id FROM datagit_commits WHERE commit_id IN (%s, %s);",
             (from_commit_id, to_commit_id),
