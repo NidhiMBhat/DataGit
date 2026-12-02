@@ -1,10 +1,13 @@
 import os
 from contextlib import contextmanager
+from pathlib import Path
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from dotenv import load_dotenv
 
-load_dotenv()
+from dagit.db.auth_store import get_auth_db_cursor
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = os.getenv("DB_PORT", "5432")
@@ -82,7 +85,7 @@ def get_workspace_db_connection(workspace_id: str):
     """Connect to a workspace database override, or fall back to DB_* settings."""
     from dagit.auth.crypto import decrypt_database_config
 
-    with get_db_cursor() as cursor:
+    with get_auth_db_cursor() as cursor:
         cursor.execute(
             """
             SELECT db_host, db_port, db_name, db_user, db_password_enc, db_sslmode,

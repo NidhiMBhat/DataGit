@@ -131,7 +131,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
               ))}
             </select>
           )}
-          {active?.workspace_type === 'organization' && active.role !== 'viewer' && (
+          {active && active.role !== 'viewer' && (
             <button className="auth-secondary-button" onClick={() => setCreatingProject(true)}>New project</button>
           )}
           {active?.workspace_type === 'organization' && active.is_organization_owner && (
@@ -244,41 +244,38 @@ const AuthEntry: React.FC<EntryProps> = ({ invitationToken, error, onError, onCo
         {mode === 'organization' && (
           <form className="auth-form auth-form-scroll" onSubmit={(event) => {
             const form = new FormData(event.currentTarget);
-            const useCustomDatabase = form.get('use_custom_db') === 'on';
             void submit(event, '/auth/register', {
               account_type: 'organization',
               organization_name: form.get('organization_name'),
               full_name: form.get('username'),
               email: form.get('email'),
               password: form.get('password'),
-              use_default_db: !useCustomDatabase,
-              db_config: useCustomDatabase ? {
+              db_config: {
                 host: form.get('database_host'),
                 port: Number(form.get('database_port')),
                 dbname: form.get('database_name'),
                 user: form.get('database_username'),
                 password: form.get('database_password'),
                 sslmode: form.get('database_sslmode'),
-              } : null,
+              },
             });
           }}>
             <label>Organization name<input name="organization_name" required maxLength={160} /></label>
             <label>Administrator name<input name="username" required maxLength={100} autoComplete="name" /></label>
             <label>Work email<input name="email" type="email" required autoComplete="email" /></label>
             <label>Password (at least 6 characters)<input name="password" type="password" required minLength={6} autoComplete="new-password" /></label>
-            <label className="auth-checkbox-label"><input type="checkbox" name="use_custom_db" /> Configure a custom PostgreSQL database</label>
             <fieldset>
-              <legend>Workspace PostgreSQL connection (optional)</legend>
-              <label>Host<input name="database_host" placeholder="localhost or database host" /></label>
+              <legend>First PostgreSQL database project</legend>
+              <label>Host<input name="database_host" placeholder="localhost or database host" required /></label>
               <div className="auth-field-row">
-                <label>Port<input name="database_port" type="number" defaultValue={5432} min={1} max={65535} /></label>
+                <label>Port<input name="database_port" type="number" defaultValue={5432} min={1} max={65535} required /></label>
                 <label>SSL mode<select name="database_sslmode" defaultValue="prefer"><option>prefer</option><option>require</option><option>verify-full</option><option>disable</option></select></label>
               </div>
-              <label>Database name<input name="database_name" /></label>
-              <label>Database username<input name="database_username" autoComplete="username" /></label>
-              <label>Database password<input name="database_password" type="password" autoComplete="new-password" /></label>
+              <label>Database name<input name="database_name" required /></label>
+              <label>Database username<input name="database_username" autoComplete="username" required /></label>
+              <label>Database password<input name="database_password" type="password" autoComplete="new-password" required /></label>
             </fieldset>
-            <p className="auth-note">Without a custom connection, the workspace uses the server’s DB_* environment settings. Custom credentials are encrypted; use a database separate from DataGit’s control database.</p>
+            <p className="auth-note">Credentials are saved securely for this project. You can add more database projects after registration.</p>
             <button className="auth-primary-button" disabled={submitting}>
               {submitting ? 'Creating organization...' : 'Create organization'}
             </button>
@@ -288,39 +285,36 @@ const AuthEntry: React.FC<EntryProps> = ({ invitationToken, error, onError, onCo
         {mode === 'individual' && (
           <form className="auth-form auth-form-scroll" onSubmit={(event) => {
             const form = new FormData(event.currentTarget);
-            const useCustomDatabase = form.get('use_custom_db') === 'on';
             void submit(event, '/auth/register', {
               account_type: 'individual',
               full_name: form.get('full_name'),
               email: form.get('email'),
               password: form.get('password'),
-              use_default_db: !useCustomDatabase,
-              db_config: useCustomDatabase ? {
+              db_config: {
                 host: form.get('database_host'),
                 port: Number(form.get('database_port')),
                 dbname: form.get('database_name'),
                 user: form.get('database_username'),
                 password: form.get('database_password'),
                 sslmode: form.get('database_sslmode'),
-              } : null,
+              },
             });
           }}>
             <label>Full name<input name="full_name" required maxLength={160} autoComplete="name" /></label>
             <label>Email<input name="email" type="email" required autoComplete="email" /></label>
             <label>Password (at least 6 characters)<input name="password" type="password" required minLength={6} autoComplete="new-password" /></label>
-            <label className="auth-checkbox-label"><input type="checkbox" name="use_custom_db" /> Configure a custom PostgreSQL database</label>
             <fieldset>
-              <legend>Workspace PostgreSQL connection (optional)</legend>
-              <label>Host<input name="database_host" placeholder="localhost or database host" /></label>
+              <legend>First PostgreSQL database project</legend>
+              <label>Host<input name="database_host" placeholder="localhost or database host" required /></label>
               <div className="auth-field-row">
-                <label>Port<input name="database_port" type="number" defaultValue={5432} min={1} max={65535} /></label>
+                <label>Port<input name="database_port" type="number" defaultValue={5432} min={1} max={65535} required /></label>
                 <label>SSL mode<select name="database_sslmode" defaultValue="prefer"><option>prefer</option><option>require</option><option>verify-full</option><option>disable</option></select></label>
               </div>
-              <label>Database name<input name="database_name" /></label>
-              <label>Database username<input name="database_username" /></label>
-              <label>Database password<input name="database_password" type="password" autoComplete="new-password" /></label>
+              <label>Database name<input name="database_name" required /></label>
+              <label>Database username<input name="database_username" required /></label>
+              <label>Database password<input name="database_password" type="password" autoComplete="new-password" required /></label>
             </fieldset>
-            <p className="auth-note">Without a custom connection, your workspace uses the server’s DB_* environment settings.</p>
+            <p className="auth-note">Credentials are saved securely for this project. You can add more database projects after registration.</p>
             <button className="auth-primary-button" disabled={submitting}>
               {submitting ? 'Creating account...' : 'Create individual account'}
             </button>
@@ -363,13 +357,14 @@ const ProjectSetup: React.FC<{
   onError: (message: string) => void;
   onRefresh: () => Promise<void>;
 }> = ({ session, onError, onRefresh }) => {
-  if (!session.workspaces[0]?.is_organization_owner) {
+  if (!session.workspaces.some((workspace) => workspace.role !== 'viewer')) {
     return <div className="project-empty">Your account has no project assigned. Ask your organization administrator for an invitation.</div>;
   }
   return (
     <section className="project-setup">
       <h2>Create a database project</h2>
       <DatabaseConnectionForm
+        includeName
         submitLabel="Create project"
         onSubmit={async (values) => {
           try {
@@ -400,7 +395,7 @@ const WorkspaceCreateDialog: React.FC<{
   }}>
     <section className="auth-management-card" role="dialog" aria-modal="true" aria-label="Create database project">
       <div className="auth-management-heading">
-        <div><p className="auth-eyebrow">ORGANIZATION ADMIN</p><h2>Create a database project</h2></div>
+        <div><p className="auth-eyebrow">DATABASE PROJECT</p><h2>Create a database project</h2></div>
         <button className="auth-secondary-button" onClick={onClose}>Close</button>
       </div>
       <DatabaseConnectionForm

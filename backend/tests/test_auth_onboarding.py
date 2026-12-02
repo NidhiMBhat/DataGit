@@ -176,7 +176,7 @@ def test_unconfigured_workspace_uses_environment_database(monkeypatch):
     }
     cursor = ScriptedCursor([workspace])
     expected_connection = object()
-    monkeypatch.setattr(connection, "get_db_cursor", cursor_context(cursor))
+    monkeypatch.setattr(connection, "get_auth_db_cursor", cursor_context(cursor))
     monkeypatch.setattr(connection, "get_db_connection", lambda: expected_connection)
 
     actual = connection.get_workspace_db_connection("default-workspace")

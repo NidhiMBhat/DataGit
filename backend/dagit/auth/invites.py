@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from dagit.auth.passwords import hash_password, verify_password
 from dagit.auth.schema import init_auth_tables
-from dagit.db.connection import get_db_cursor
+from dagit.db.auth_store import get_auth_db_cursor as get_db_cursor
 
 _LOGGER = logging.getLogger(__name__)
 _INVITE_LIFETIME = timedelta(days=7)
@@ -150,7 +150,10 @@ def get_invite_details(invite_token: str) -> dict[str, Any]:
             raise ValueError("Invitation is invalid")
         if invite["status"] != "pending":
             raise ValueError("Invitation is expired or already used")
-        if invite["expires_at"] <= datetime.now(timezone.utc):
+        expires_at = invite["expires_at"]
+        if isinstance(expires_at, str):
+            expires_at = datetime.fromisoformat(expires_at)
+        if expires_at <= datetime.now(timezone.utc):
             cursor.execute("""
                 UPDATE workspace_invites SET status = 'expired'
                 WHERE invite_id = %s;
@@ -158,7 +161,9 @@ def get_invite_details(invite_token: str) -> dict[str, Any]:
             expired = True
         else:
             details = dict(invite)
+            details["account_exists"] = bool(details["account_exists"])
             details.pop("invite_id", None)
+            details["expires_at"] = expires_at
     if expired:
         raise ValueError("Invitation is expired or already used")
     if details is None:
@@ -182,13 +187,15 @@ def accept_invite(
         cursor.execute("""
             SELECT invite_id, workspace_id, invited_email, role, expires_at, status
             FROM workspace_invites
-            WHERE invite_token = %s
-            FOR UPDATE;
+            WHERE invite_token = %s;
         """, (_token_hash(invite_token),))
         invite = cursor.fetchone()
         if invite is None or invite["status"] != "pending":
             raise ValueError("Invitation is invalid or already used")
-        if invite["expires_at"] <= datetime.now(timezone.utc):
+        expires_at = invite["expires_at"]
+        if isinstance(expires_at, str):
+            expires_at = datetime.fromisoformat(expires_at)
+        if expires_at <= datetime.now(timezone.utc):
             cursor.execute("""
                 UPDATE workspace_invites SET status = 'expired'
                 WHERE invite_id = %s;

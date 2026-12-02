@@ -16,18 +16,15 @@ python -m pip install -e .\backend
 npm install --prefix frontend
 ```
 
-Create `backend/.env`:
+Create `backend/.env` with a Fernet key:
 
 ```dotenv
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=datagit_db
-DB_USER=postgres
-DB_PASSWORD=your_password
 DATAGIT_ENCRYPTION_KEY=generate-a-unique-fernet-key
 ```
 
-Create the `datagit_db` control database in PostgreSQL before using DataGit. Create a separate PostgreSQL database for each DataGit project; project connection details are entered during organization/project setup and stored encrypted in the control database. Keep real credentials and the encryption key out of version control. Generate a key after installing requirements:
+Account, session, and workspace records are stored in a persistent SQLite file at `backend/.datagit_auth.sqlite3`; set `DATAGIT_AUTH_DB_PATH` to choose another path (for example, a durable volume). PostgreSQL credentials are entered for each project in the UI, so a PostgreSQL control database is not required for registration. Project database passwords are encrypted with `DATAGIT_ENCRYPTION_KEY`; back up both the SQLite file and this key. `DB_*` settings remain available for legacy/default-database workflows but are not needed when each project has its own connection.
+
+Generate the key after installing requirements:
 
 ```powershell
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -35,12 +32,13 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 
 ## Authentication and operational safeguards
 
-DataGit supports individual and organization accounts. Each registration creates a personal or organization workspace; either account type can configure a workspace-specific PostgreSQL connection or fall back to the server's `DB_*` settings. New passwords must contain at least six characters and are stored as salted PBKDF2 hashes. Only organization owners can manage collaborators and invite employees as editors or viewers. Invitation links are single-use and expire after seven days. Configure SMTP to send invitations by email; without SMTP, the API returns a link to share manually.
+DataGit supports individual and organization accounts. Each registration creates a personal or organization workspace; users can add multiple database projects, each with its own PostgreSQL connection. Account passwords are stored as salted PBKDF2 hashes. Only organization owners can manage collaborators and invite employees as editors or viewers. Invitation links are single-use and expire after seven days. Configure SMTP to send invitations by email; without SMTP, the API returns a link to share manually.
 
-Session tokens are random, stored only as hashes in the control database, and sent in an HTTP-only cookie. Project database credentials are encrypted with `DATAGIT_ENCRYPTION_KEY`; back up this key securely because DataGit cannot decrypt stored credentials without it. The project form defaults to PostgreSQL's `prefer` SSL mode for local development; set project SSL mode to `require` or `verify-full` in production. Provide site TLS and set `DATAGIT_COOKIE_SECURE=true` when TLS terminates at a reverse proxy.
+Session tokens are random, stored only as hashes in SQLite, and sent in a 12-hour HTTP-only cookie. Account records persist until removed; users sign in later with the same email and password. Project database credentials are encrypted with `DATAGIT_ENCRYPTION_KEY`; back up this key securely because DataGit cannot decrypt stored credentials without it. The project form defaults to PostgreSQL's `prefer` SSL mode for local development; set project SSL mode to `require` or `verify-full` in production. Provide site TLS and set `DATAGIT_COOKIE_SECURE=true` when TLS terminates at a reverse proxy. SQLite is intended for a single backend host; use a shared control store for multi-replica deployments.
 
 | Variable | Purpose |
 |---|---|
+| `DATAGIT_AUTH_DB_PATH` | Optional path for the persistent SQLite account/workspace database; defaults to `backend/.datagit_auth.sqlite3` |
 | `DATAGIT_ENCRYPTION_KEY` | Required to create projects; Fernet key used to encrypt saved target database credentials |
 | `DATAGIT_REQUIRE_AUTH` | Authentication is required by default; set to `false` only for isolated legacy/local development |
 | `DATAGIT_API_KEY` | Optional legacy admin API key for non-browser integrations |
@@ -128,7 +126,7 @@ The API is mounted at `/api`:
 | `POST` | `/api/auth/logout` | Revoke the current session |
 | `POST` | `/api/auth/select-workspace` | Select an assigned project |
 | `POST` | `/api/auth/invitations/accept` | Accept an invitation while signed in |
-| `POST` | `/api/workspaces/{workspace_id}/db-config` | Validate and configure a workspace database or use `DB_*` |
+| `POST` | `/api/workspaces/{workspace_id}/db-config` | Validate and configure a workspace database or use legacy `DB_*` settings |
 | `POST` | `/api/workspaces/{workspace_id}/invites` | Create an editor/viewer invite (organization owner only) |
 | `GET` | `/api/invites/{token}` | View invitation details |
 | `POST` | `/api/invites/accept` | Accept an invite and register or sign in the invitee |

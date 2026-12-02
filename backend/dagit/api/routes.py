@@ -429,7 +429,7 @@ def post_create_workspace(
     actor: AuthenticatedSession | None = Depends(verify_write_access),
 ):
     if actor is None:
-        raise HTTPException(status_code=401, detail="A signed-in organization administrator is required")
+        raise HTTPException(status_code=401, detail="A signed-in workspace editor is required")
     try:
         return create_workspace(
             actor,

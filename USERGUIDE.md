@@ -44,19 +44,11 @@ npm install --prefix frontend
 
 If `.venv` already exists, skip the first command.
 
-### 3. Configure the control database
-Create a PostgreSQL database for DataGit's account and workspace metadata:
-```sql
-CREATE DATABASE datagit_db;
-```
+### 3. Configure persistent account storage
+DataGit creates `backend/.datagit_auth.sqlite3` automatically for accounts, sessions, and workspace records. Set `DATAGIT_AUTH_DB_PATH` in `backend/.env` only if you want to place that file elsewhere, such as on a durable volume.
 
-Configure `backend/.env`:
+Configure `backend/.env` with the encryption key:
 ```dotenv
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=datagit_db
-DB_USER=postgres
-DB_PASSWORD=your_password
 DATAGIT_ENCRYPTION_KEY=your-generated-fernet-key
 ```
 Generate a Fernet key with:
@@ -65,7 +57,7 @@ Generate a Fernet key with:
 .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Keep the encryption key safe and stable; DataGit needs it to decrypt saved workspace database credentials. For real projects, configure a separate PostgreSQL database for each workspace. If custom workspace credentials are not configured, DataGit uses the server's `DB_*` settings.
+Keep the encryption key safe and stable; DataGit needs it to decrypt saved workspace database credentials. Back up the SQLite file and encryption key. Each project connection is entered by the user; `DB_*` settings are only needed for legacy/default-database workflows. SQLite storage is for a single backend host; multi-replica deployments need a shared control store.
 
 ### 4. Optional: seed demo data
 From the repository root:
@@ -104,9 +96,9 @@ Open the frontend URL shown by Vite (usually **`http://localhost:5173`**). FastA
 
 The website opens at a sign-in and registration page. Choose **Sign in**, **Individual**, or **Create organization**:
 
-- **Individual account:** creates a personal workspace. You can optionally configure a custom PostgreSQL database during registration.
-- **Organization account:** creates the organization, its first workspace, and an owner/admin account. The owner can create additional projects/workspaces.
-- **Database connection:** DataGit validates the connection before saving it. Workspace credentials are encrypted with `DATAGIT_ENCRYPTION_KEY`; otherwise the server uses its `DB_*` settings. Keep the control database separate from project data when configuring production workspaces.
+- **Individual account:** creates a personal workspace and its first PostgreSQL project. You can add more database projects later.
+- **Organization account:** creates the organization, its first workspace, and an owner/admin account. Editors and owners can create additional projects/workspaces.
+- **Database connection:** enter the PostgreSQL credentials for each project. DataGit validates the connection before saving it, and encrypts the password with `DATAGIT_ENCRYPTION_KEY`.
 - **Sign in and switch projects:** use your email and password. If you belong to multiple workspaces, select the active one from the workspace selector.
 - **Invite collaborators:** an organization owner opens **Manage team**, enters an email and selects **Editor** or **Viewer**, then creates and copies the invite link. Links are single-use and expire after seven days. Share the link directly; email delivery is optional and requires SMTP configuration.
 - **Accept an invite:** open the link. A new collaborator enters their name and creates a password of at least six characters; an existing DataGit user enters their existing password. If a link is expired or already used, ask the owner to generate a new one.

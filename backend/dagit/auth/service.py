@@ -8,13 +8,10 @@ from typing import Any
 from dagit.auth.crypto import encrypt_database_config
 from dagit.auth.passwords import hash_password, verify_password
 from dagit.auth.schema import init_auth_tables
+from dagit.db.auth_store import get_auth_db_cursor as get_db_cursor
 from dagit.db.connection import (
-    DB_HOST,
-    DB_NAME,
-    DB_PORT,
     _connect,
     get_db_connection,
-    get_db_cursor,
     normalize_database_config,
     validate_database_config,
 )
@@ -67,14 +64,6 @@ def _database_config(
         "password": password,
         "sslmode": sslmode,
     })
-    control_host = "localhost" if DB_HOST in ("localhost", "127.0.0.1", "::1") else DB_HOST.casefold()
-    target_host = "localhost" if config["host"] in ("localhost", "127.0.0.1", "::1") else config["host"].casefold()
-    if (
-        target_host == control_host
-        and str(config["port"]) == str(DB_PORT)
-        and config["database"].casefold() == DB_NAME.casefold()
-    ):
-        raise ValueError("A project must use a target database separate from DataGit's control database")
     validate_database_config(config)
     return config
 
@@ -173,7 +162,15 @@ def _list_workspaces(cursor, user_id: str) -> list[dict[str, Any]]:
         WHERE m.user_id = %s AND m.status = 'active'
         ORDER BY o.name NULLS FIRST, w.name;
     """, (user_id,))
-    return [dict(row) for row in cursor.fetchall()]
+    workspaces = [dict(row) for row in cursor.fetchall()]
+    for workspace in workspaces:
+        workspace["is_organization_owner"] = bool(
+            workspace["is_organization_owner"]
+        )
+        workspace["has_database_override"] = bool(
+            workspace["has_database_override"]
+        )
+    return workspaces
 
 
 def _session_response(
@@ -195,6 +192,8 @@ def _session_response(
     user_row = cursor.fetchone()
     if user_row is None:
         raise ValueError("User account no longer exists")
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
     user = dict(user_row)
     workspaces = _list_workspaces(cursor, user_id)
     active = next(
@@ -376,8 +375,8 @@ def create_workspace(
     database_password: str,
     database_sslmode: str = "prefer",
 ) -> dict[str, Any]:
-    if not actor.organization_id or actor.role not in {"owner", "editor"}:
-        raise PermissionError("Only an organization workspace owner or editor can create projects")
+    if actor.role not in {"owner", "editor"}:
+        raise PermissionError("Workspace owner or editor role is required to create projects")
     if not name.strip() or len(name.strip()) > 160:
         raise ValueError("Project name must contain 1 to 160 characters")
     config = _database_config(
@@ -385,12 +384,19 @@ def create_workspace(
         database_password, database_sslmode,
     )
     workspace_id = str(uuid.uuid4())
+    workspace_type = "organization" if actor.organization_id else "individual"
+    membership_role = (
+        actor.role if workspace_type == "organization" else "owner"
+    )
     with get_db_cursor(commit=True) as cursor:
         cursor.execute("""
             INSERT INTO workspaces (
                 workspace_id, organization_id, name, workspace_type, created_by
-            ) VALUES (%s, %s, %s, 'organization', %s);
-        """, (workspace_id, actor.organization_id, name.strip(), actor.user_id))
+            ) VALUES (%s, %s, %s, %s, %s);
+        """, (
+            workspace_id, actor.organization_id, name.strip(), workspace_type,
+            actor.user_id,
+        ))
         _store_db_config(cursor, workspace_id, config)
         cursor.execute("""
             INSERT INTO workspace_memberships (
@@ -398,7 +404,7 @@ def create_workspace(
             ) VALUES (%s, %s, %s, %s, 'active');
         """, (
             str(uuid.uuid4()), workspace_id, actor.user_id,
-            "owner" if actor.role == "owner" else "editor",
+            membership_role,
         ))
     _initialize_target_database(config)
     return {"workspace_id": workspace_id, "workspace_name": name.strip()}
@@ -437,7 +443,12 @@ def list_workspace_members(
             WHERE m.workspace_id = %s AND m.status = 'active'
             ORDER BY u.username, u.email;
         """, (workspace_id,))
-        return [dict(row) for row in cursor.fetchall()]
+        members = [dict(row) for row in cursor.fetchall()]
+        for member in members:
+            member["is_organization_owner"] = bool(
+                member["is_organization_owner"]
+            )
+        return members
 
 
 def update_workspace_member_role(
@@ -524,7 +535,7 @@ def get_current_session(token: str) -> AuthenticatedSession:
               ON w.workspace_id = COALESCE(s.active_workspace_id, s.workspace_id)
             LEFT JOIN organizations o ON o.organization_id = w.organization_id
             WHERE (s.session_token = %s OR s.token_hash = %s)
-              AND s.expires_at > CURRENT_TIMESTAMP;
+              AND datetime(s.expires_at) > CURRENT_TIMESTAMP;
         """, (token_hash, token_hash))
         row = cursor.fetchone()
         if row is None:
