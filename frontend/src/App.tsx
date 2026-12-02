@@ -15,6 +15,7 @@ import { BenchmarkTab } from './components/tabs/BenchmarkTab';
 import { RollbackTab } from './components/tabs/RollbackTab';
 import { AuthGate } from './components/AuthGate';
 import { ReportsTab } from './components/tabs/ReportsTab';
+import { AskDataGitDrawer } from './components/AskDataGitDrawer';
 
 export const AppContent: React.FC = () => {
   const { activeTab } = useApp();
@@ -43,6 +44,7 @@ export const AppContent: React.FC = () => {
         </main>
       </div>
 
+      <AskDataGitDrawer />
       <SettingsModal />
       <DemoPlaygroundModal />
       <ToastContainer />

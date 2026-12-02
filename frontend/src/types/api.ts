@@ -392,3 +392,21 @@ export interface AssistantSuggestionItem {
 export interface AssistantSuggestionsResponse {
   suggestions: AssistantSuggestionItem[];
 }
+
+export interface AssistantMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  response?: AssistantAskResponse;
+  error?: string;
+}
+
+export interface ReportFilterState {
+  mode: ReportMode;
+  dateRange: DateRangePreset;
+  startDate: string;
+  endDate: string;
+  selectedBranch: string;
+  selectedTable: string;
+}

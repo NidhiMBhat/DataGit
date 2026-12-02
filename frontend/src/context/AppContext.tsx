@@ -1,5 +1,18 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { Branch, Commit, AuthSettings, WorkspaceStatus, DemoSimulateResult } from '../types/api';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import {
+  Branch,
+  Commit,
+  AuthSettings,
+  WorkspaceStatus,
+  DemoSimulateResult,
+  AssistantMessage,
+  AssistantAskResponse,
+  AssistantSuggestionItem,
+  AssistantSuggestionsResponse,
+  AssistantAppliedFilters,
+  ReportFilterState,
+  DateRangePreset,
+} from '../types/api';
 import { apiRequest, ApiError, defaultSettings } from '../services/api';
 
 export type TabType = 'history' | 'schema' | 'snapshot' | 'branches' | 'diff' | 'merge' | 'benchmark' | 'rollback' | 'reports';
@@ -42,6 +55,21 @@ interface AppContextType {
   suggestedCommitMessage: string;
   setSuggestedCommitMessage: (msg: string) => void;
   executeScenario: (scenario: string, customSql?: string) => Promise<DemoSimulateResult>;
+  isSignedIn: boolean;
+  systemTimezone: string;
+  reportFilters: ReportFilterState;
+  setReportFilters: React.Dispatch<React.SetStateAction<ReportFilterState>>;
+  applyAssistantScope: (filters: AssistantAppliedFilters) => void;
+  openCommitDiff: (commitId: number, parentId: number | null) => void;
+  isAssistantOpen: boolean;
+  setIsAssistantOpen: (open: boolean) => void;
+  assistantMessages: AssistantMessage[];
+  assistantDraft: string;
+  setAssistantDraft: (draft: string) => void;
+  isAskingAssistant: boolean;
+  assistantSuggestions: AssistantSuggestionItem[];
+  askAssistant: (questionText?: string) => Promise<void>;
+  clearAssistantConversation: () => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -66,6 +94,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isWorkspaceDirty, setIsWorkspaceDirty] = useState<boolean>(false);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState<boolean>(false);
   const [suggestedCommitMessage, setSuggestedCommitMessage] = useState<string>('');
+
+  // Shared Reports filters so ReportsTab and Ask DataGit stay synchronized
+  const [reportFilters, setReportFilters] = useState<ReportFilterState>({
+    mode: 'activity',
+    dateRange: 'monthly',
+    startDate: '',
+    endDate: '',
+    selectedBranch: '',
+    selectedTable: '',
+  });
+
+  // Persistent Ask DataGit assistant state (survives tab switches, starts collapsed)
+  const [isAssistantOpen, setIsAssistantOpen] = useState<boolean>(false);
+  const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
+  const [assistantDraft, setAssistantDraft] = useState<string>('');
+  const [isAskingAssistant, setIsAskingAssistant] = useState<boolean>(false);
+  const [assistantSuggestions, setAssistantSuggestions] = useState<AssistantSuggestionItem[]>([]);
+  const conversationEpochRef = useRef<number>(0);
+
+  const systemTimezone = useMemo(() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  }, []);
+
+  const isSignedIn = isOnline && !(safeguardsActive && safeguardsMessage.includes('401'));
+
+  const clearAssistantConversation = useCallback(() => {
+    conversationEpochRef.current += 1;
+    setAssistantMessages([]);
+    setAssistantDraft('');
+    setIsAskingAssistant(false);
+  }, []);
 
   const setTheme = useCallback((newTheme: ThemeMode) => {
     setThemeState(newTheme);
@@ -96,6 +159,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateSettings = useCallback((newSettings: Partial<AuthSettings>) => {
     setSettings((prev) => {
       const merged = { ...prev, ...newSettings };
+      const authChanged =
+        (newSettings.apiKey !== undefined && newSettings.apiKey !== prev.apiKey) ||
+        (newSettings.apiBaseUrl !== undefined && newSettings.apiBaseUrl !== prev.apiBaseUrl);
+      if (authChanged) {
+        clearAssistantConversation();
+        if (!merged.apiKey) {
+          setIsAssistantOpen(false);
+        }
+      }
       localStorage.setItem('datagit_api_key', merged.apiKey);
       localStorage.setItem('datagit_auth_header', merged.authHeaderType);
       localStorage.setItem('datagit_api_base', merged.apiBaseUrl);
@@ -103,7 +175,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem('datagit_author', merged.author);
       return merged;
     });
-  }, []);
+  }, [clearAssistantConversation]);
 
   const refreshState = useCallback(async () => {
     try {
@@ -127,6 +199,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (apiErr.status === 401) {
         setSafeguardsActive(true);
         setSafeguardsMessage('Authentication required (401). Please configure an API key in Auth Settings.');
+        clearAssistantConversation();
+        setIsAssistantOpen(false);
       } else if (apiErr.status === 403) {
         setSafeguardsActive(true);
         setSafeguardsMessage('DataGit API is operating in Read-Only mode (mutating POST endpoints are blocked).');
@@ -188,6 +262,161 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshState();
   }, [refreshState]);
 
+  // Fetch suggested questions when signed in
+  useEffect(() => {
+    if (!isSignedIn) return;
+    let cancelled = false;
+    const fetchSuggestions = async () => {
+      try {
+        const res = await apiRequest<AssistantSuggestionsResponse>('/assistant/suggestions', {}, settings);
+        if (!cancelled && res && res.suggestions) {
+          setAssistantSuggestions(res.suggestions);
+        }
+      } catch {
+        if (!cancelled) {
+          setAssistantSuggestions([
+            {
+              category: 'Exact statistics',
+              question: 'How many order rows were updated on main last month?',
+              description: 'Reconciles authoritative mutation counts against the reporting engine.',
+            },
+            {
+              category: 'Evidence discovery',
+              question: 'Which commits changed the orders schema last month?',
+              description: 'Locates relevant commits, DDL operations, and schema alterations.',
+            },
+            {
+              category: 'Explanation',
+              question: 'Which commits contributed most to the spike in order updates?',
+              description: 'Identifies mutation surges and isolates the driving commits.',
+            },
+          ]);
+        }
+      }
+    };
+    fetchSuggestions();
+    return () => {
+      cancelled = true;
+    };
+  }, [isSignedIn, settings]);
+
+  const askAssistant = useCallback(
+    async (questionText?: string) => {
+      const q = (questionText !== undefined ? questionText : assistantDraft).trim();
+      if (!q || isAskingAssistant) return;
+
+      const epoch = conversationEpochRef.current;
+      const nowIso = new Date().toISOString();
+      const userMessage: AssistantMessage = {
+        id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role: 'user',
+        content: q,
+        timestamp: nowIso,
+      };
+
+      setAssistantMessages((prev) => [...prev, userMessage]);
+      if (questionText === undefined) {
+        setAssistantDraft('');
+      }
+      setIsAskingAssistant(true);
+
+      // On Reports, use current report filters as defaults; on other pages, use assistant's normal defaults
+      const contextFilters =
+        activeTab === 'reports'
+          ? {
+              branch: reportFilters.selectedBranch || null,
+              table: reportFilters.selectedTable || null,
+              date_range: reportFilters.dateRange,
+              start_date: reportFilters.startDate || null,
+              end_date: reportFilters.endDate || null,
+              timezone: systemTimezone,
+            }
+          : {
+              timezone: systemTimezone,
+            };
+
+      try {
+        const res = await apiRequest<AssistantAskResponse>(
+          '/assistant/ask',
+          {
+            method: 'POST',
+            body: {
+              question: q,
+              context_filters: contextFilters,
+            },
+          },
+          settings
+        );
+
+        if (conversationEpochRef.current !== epoch) return;
+
+        const assistantMsg: AssistantMessage = {
+          id: `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          role: 'assistant',
+          content: res.answer,
+          timestamp: new Date().toISOString(),
+          response: res,
+        };
+        setAssistantMessages((prev) => [...prev, assistantMsg]);
+      } catch (err: unknown) {
+        if (conversationEpochRef.current !== epoch) return;
+        const msg = (err as Error).message || 'Failed to query Ask DataGit assistant';
+        const errorMsgItem: AssistantMessage = {
+          id: `assistant-err-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          role: 'assistant',
+          content: msg,
+          timestamp: new Date().toISOString(),
+          error: msg,
+        };
+        setAssistantMessages((prev) => [...prev, errorMsgItem]);
+        addToast(msg, 'error');
+      } finally {
+        if (conversationEpochRef.current === epoch) {
+          setIsAskingAssistant(false);
+        }
+      }
+    },
+    [assistantDraft, isAskingAssistant, activeTab, reportFilters, systemTimezone, settings, addToast]
+  );
+
+  const applyAssistantScope = useCallback(
+    (filters: AssistantAppliedFilters) => {
+      setReportFilters((prev) => {
+        let nextMode = prev.mode;
+        if (filters.table) {
+          nextMode = 'data_schema';
+        }
+        if (filters.metric === 'merges') {
+          nextMode = 'merge_conflict';
+        } else if (filters.metric === 'commits') {
+          nextMode = 'activity';
+        }
+
+        const nextDateRange: DateRangePreset =
+          filters.date_range && ['weekly', 'monthly', 'custom'].includes(filters.date_range)
+            ? (filters.date_range as DateRangePreset)
+            : prev.dateRange;
+
+        return {
+          mode: nextMode,
+          dateRange: nextDateRange,
+          startDate: filters.start_date || '',
+          endDate: filters.end_date || '',
+          selectedBranch: filters.branch || '',
+          selectedTable: filters.table || '',
+        };
+      });
+      setActiveTab('reports');
+      addToast('Applied assistant scope to Reports', 'info');
+    },
+    [addToast]
+  );
+
+  const openCommitDiff = useCallback((commitId: number, parentId: number | null) => {
+    setDiffPair({ from: parentId ?? commitId, to: commitId });
+    setActiveTab('diff');
+  }, []);
+
   return (
     <AppContext.Provider
       value={{
@@ -221,6 +450,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         suggestedCommitMessage,
         setSuggestedCommitMessage,
         executeScenario,
+        isSignedIn,
+        systemTimezone,
+        reportFilters,
+        setReportFilters,
+        applyAssistantScope,
+        openCommitDiff,
+        isAssistantOpen,
+        setIsAssistantOpen,
+        assistantMessages,
+        assistantDraft,
+        setAssistantDraft,
+        isAskingAssistant,
+        assistantSuggestions,
+        askAssistant,
+        clearAssistantConversation,
       }}
     >
       {children}

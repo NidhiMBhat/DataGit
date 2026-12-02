@@ -41,10 +41,11 @@ export const DiffTab: React.FC = () => {
     if (diffPair.from !== '') setFromCommit(String(diffPair.from));
     if (diffPair.to !== '') setToCommit(String(diffPair.to));
 
+    const hasExplicitPair = diffPair.from !== '' && diffPair.to !== '';
     const f = diffPair.from !== '' ? Number(diffPair.from) : 6;
     const t = diffPair.to !== '' ? Number(diffPair.to) : (currentHead ?? 7);
 
-    if (!isNaN(f) && !isNaN(t) && f !== t) {
+    if (!isNaN(f) && !isNaN(t) && (hasExplicitPair || f !== t)) {
       setFromCommit(String(f));
       setToCommit(String(t));
       handleRunDiff(f, t);
